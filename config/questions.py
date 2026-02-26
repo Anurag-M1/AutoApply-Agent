@@ -1,0 +1,20 @@
+default_resume_path = "/Users/anurag/Desktop/Anurag_Kumar_Singh.pdf"
+years_of_experience = "0"   
+require_visa = "No"
+website = "https://www.anuraglabs.in"
+linkedIn = "https://www.linkedin.com/in/-m1-/" 
+us_citizenship = "Non-citizen allowed to work for any employer"
+desired_salary = 1200000
+current_ctc = 0 
+currency = "INR"
+notice_period = 30 
+linkedin_headline = "AI Engineer & Software Developer"
+linkedin_summary = """I'm an AI Engineer and Software Developer from Jamshedpur, specializing in machine learning, data science, and full-stack web development. I'm passionate about building intelligent systems that solve real-world problems through innovative technology.
+My expertise spans across AI/ML model development, data analysis, and software engineering. I create end-to-end solutions from data pipeline design and model training to production deployment. I've worked with cutting-edge technologies including Python, TensorFlow, PyTorch, React, Node.js,Django and cloud platforms to deliver scalable AI-powered applications."""
+cover_letter = """Cover Letter"""
+user_information_all ="""User Information"""
+recent_employer = "Not Applicable"
+confidence_level = "8"  
+pause_before_submit = False
+pause_at_failed_question = False   
+overwrite_previous_answers = False
