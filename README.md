@@ -1,6 +1,6 @@
 # AutoApply Agent
 
-Automates job search/apply workflows for LinkedIn and Naukri, with a desktop dashboard for run control and reporting.
+Automates job search/apply workflows for LinkedIn, Naukri, and internet-discovered openings, with a desktop dashboard for run control and reporting.
 
 Designed and Developed by Anurag Singh
 
@@ -8,11 +8,13 @@ Designed and Developed by Anurag Singh
 
 - LinkedIn Easy Apply automation
 - Naukri parallel worker (discover + optional apply flow)
-- Platform selection: `Ask via popup`, `LinkedIn only`, `Naukri only`, `All (LinkedIn + Naukri)`
+- Internet worker: searches web results and attempts apply flows on discovered job pages
+- Internet auth automation: if login/signup is required, bot can try auth using configured email/phone/password
+- Platform selection: `Ask via popup`, `LinkedIn only`, `Naukri only`, `Internet only`, and combinations
 - Dashboard UI with:
   - Run / Stop controls
   - Live logs
-  - Applied / Failed / Naukri reports
+  - Applied / Failed / Naukri / Internet reports
   - Auto-refresh report counts
 - Gemini integration for dynamic question answering
 
@@ -21,7 +23,7 @@ Designed and Developed by Anurag Singh
 - `runAiBot.py`: main automation entrypoint
 - `ui_dashboard.py`: desktop control panel and report viewer
 - `modules/open_chrome.py`: Chrome session bootstrap for LinkedIn
-- `modules/parallel_portals.py`: Naukri worker logic
+- `modules/parallel_portals.py`: Naukri + internet worker logic
 - `config/`: search/settings/secrets/personals/questions
 - `all excels/`: CSV reports
 - `logs/`: logs and screenshots
@@ -58,14 +60,22 @@ Edit before running:
 - `config/secrets.py`
   - `username`, `password` (LinkedIn)
   - `naukri_username`, `naukri_password`
+  - `internet_account_password` (optional; fallback uses `password`)
   - `llm_api_key` (Gemini)
 - `config/questions.py`
   - `default_resume_path`
   - question defaults
 - `config/search.py`
   - `platform_choice = "ask"` (recommended)
+  - `platform_choice` allowed values:
+    - `ask`, `linkedin`, `naukri`, `internet`
+    - `linkedin+naukri`, `linkedin+internet`, `naukri+internet`, `all`
   - `portal_full_auto_apply = True`
   - `portal_run_in_background = False` (visible browser)
+  - `enable_internet_parallel = True`
+  - `internet_allow_auth = True`
+  - `internet_search_pages = 1`
+  - `internet_max_jobs_per_term = 20`
 
 ## Run
 
@@ -84,6 +94,7 @@ In dashboard:
    - Applied Report
    - Failed Report
    - Naukri Report
+   - Internet Report
    - Logs
 
 ### CLI
@@ -93,11 +104,38 @@ cd "/Users/anurag/Desktop/AutoApply Agent"
 python3 runAiBot.py
 ```
 
+Optional platform override via env:
+
+```bash
+AUTO_PLATFORM_CHOICE=internet python3 runAiBot.py
+```
+
+Supported `AUTO_PLATFORM_CHOICE` values:
+- `linkedin`
+- `naukri`
+- `internet`
+- `linkedin+naukri`
+- `linkedin+internet`
+- `naukri+internet`
+- `all`
+
+## Internet Worker Status
+
+Rows in `all excels/internet_jobs_history.csv` include:
+
+- `submitted`: submission confirmation detected
+- `already_applied`: site indicates already applied
+- `login_required`: auth gate remains even after auth attempt (or auth disabled)
+- `manual_review`: apply/submit action not detected automatically
+- `incomplete`: bot clicked apply/continue but no final confirmation
+- `error`: unexpected exception while processing link
+
 ## Reports
 
 - `all excels/all_applied_applications_history.csv`
 - `all excels/all_failed_applications_history.csv`
 - `all excels/naukri_jobs_history.csv`
+- `all excels/internet_jobs_history.csv`
 
 ## Troubleshooting
 
@@ -113,6 +151,15 @@ python3 runAiBot.py
 - Verify `naukri_username` / `naukri_password` in `config/secrets.py`
 - Try `Naukri only` mode
 - Confirm account can login manually in normal Chrome
+
+### Internet mode not applying automatically
+
+- Some sites require login/captcha/manual steps and are recorded as `login_required` or `manual_review`
+- When `internet_allow_auth = True`, the bot attempts login/signup with your configured info before applying
+- 2FA/OTP/captcha/social-login-only flows usually still need manual completion
+- Start with small scope first:
+  - `internet_search_pages = 1`
+  - `internet_max_jobs_per_term = 5`
 
 ### SSL cert error on macOS
 

@@ -26,6 +26,7 @@ from config.secrets import (
     password,
     naukri_username,
     naukri_password,
+    internet_account_password,
 )
 from config.settings import *
 
@@ -1110,21 +1111,28 @@ chatGPT_tab = False
 linkedIn_tab = False
 
 PLATFORM_BUTTON_MAP = {
-    "All (LinkedIn + Naukri)": (True, True),
-    "LinkedIn only": (True, False),
-    "Naukri only": (False, True),
-    "LinkedIn + Naukri": (True, True),
+    "All (LinkedIn + Naukri + Internet)": (True, True, True),
+    "All (LinkedIn + Naukri)": (True, True, False),
+    "LinkedIn only": (True, False, False),
+    "Naukri only": (False, True, False),
+    "Internet only": (False, False, True),
+    "LinkedIn + Naukri": (True, True, False),
+    "LinkedIn + Internet": (True, False, True),
+    "Naukri + Internet": (False, True, True),
 }
 
 
-def resolve_platform_selection() -> tuple[bool, bool]:
+def resolve_platform_selection() -> tuple[bool, bool, bool]:
     env_choice = os.getenv("AUTO_PLATFORM_CHOICE", "").strip().lower()
     if env_choice:
         env_map = {
-            "linkedin": (True, False),
-            "naukri": (False, True),
-            "linkedin+naukri": (True, True),
-            "all": (True, True),
+            "linkedin": (True, False, False),
+            "naukri": (False, True, False),
+            "internet": (False, False, True),
+            "linkedin+naukri": (True, True, False),
+            "linkedin+internet": (True, False, True),
+            "naukri+internet": (False, True, True),
+            "all": (True, True, True),
         }
         selected = env_map.get(env_choice)
         if selected:
@@ -1134,14 +1142,17 @@ def resolve_platform_selection() -> tuple[bool, bool]:
 
     configured_choice = str(platform_choice).strip().lower()
     config_map = {
-        "linkedin": (True, False),
-        "naukri": (False, True),
-        "linkedin+naukri": (True, True),
-        "all": (True, True),
+        "linkedin": (True, False, False),
+        "naukri": (False, True, False),
+        "internet": (False, False, True),
+        "linkedin+naukri": (True, True, False),
+        "linkedin+internet": (True, False, True),
+        "naukri+internet": (False, True, True),
+        "all": (True, True, True),
     }
 
     if configured_choice != "ask":
-        selected = config_map.get(configured_choice, (True, True))
+        selected = config_map.get(configured_choice, (True, True, True))
         print_lg(f"Platform selection from config: {configured_choice} -> {selected}")
         return selected
 
@@ -1151,9 +1162,9 @@ def resolve_platform_selection() -> tuple[bool, bool]:
         buttons=list(PLATFORM_BUTTON_MAP.keys()),
     )
     if not choice:
-        choice = "All (LinkedIn + Naukri)"
+        choice = "All (LinkedIn + Naukri + Internet)"
 
-    selected = PLATFORM_BUTTON_MAP.get(choice, (True, True))
+    selected = PLATFORM_BUTTON_MAP.get(choice, (True, True, True))
     print_lg(f"Platform selection from popup: {choice} -> {selected}")
     return selected
 
@@ -1167,8 +1178,8 @@ def main() -> None:
         validate_config()
         print_lg(APP_CREDIT)
 
-        selected_linkedin, selected_naukri = resolve_platform_selection()
-        if not (selected_linkedin or selected_naukri):
+        selected_linkedin, selected_naukri, selected_internet = resolve_platform_selection()
+        if not (selected_linkedin or selected_naukri or selected_internet):
             pyautogui.alert("No platform selected. Exiting.")
             return
         
@@ -1207,10 +1218,10 @@ def main() -> None:
                 selected_linkedin = False
                 tabs_count = 0
                 print_lg(
-                    "LinkedIn startup failed. Continuing with selected Naukri worker if enabled.",
+                    "LinkedIn startup failed. Continuing with selected parallel workers if enabled.",
                     linkedin_error,
                 )
-                if not selected_naukri:
+                if not (selected_naukri or selected_internet):
                     pyautogui.alert(
                         text=f"LinkedIn startup failed:\n{linkedin_error}\n\nFix Chrome/driver setup and retry.",
                         title="LinkedIn Startup Failed",
@@ -1234,12 +1245,17 @@ def main() -> None:
             search_terms=search_terms,
             search_location=search_location,
             enable_naukri=enable_naukri_parallel and selected_naukri,
+            enable_internet=enable_internet_parallel and selected_internet,
             max_pages=portal_max_pages,
             max_jobs_per_term=portal_max_jobs_per_term,
             wait_seconds=portal_wait_seconds,
             run_headless=portal_run_in_background,
             full_auto_apply=portal_full_auto_apply,
             submit_attempts=portal_submit_attempts,
+            internet_search_pages=internet_search_pages,
+            internet_max_jobs_per_term=internet_max_jobs_per_term,
+            internet_allow_auth=internet_allow_auth,
+            internet_auth_password=(internet_account_password.strip() if internet_account_password.strip() else password),
             resume_path=default_resume_path,
             profile={
                 "first_name": first_name,
@@ -1256,7 +1272,7 @@ def main() -> None:
             naukri_password=naukri_password,
         )
         if portal_threads:
-            print_lg(f"Started {len(portal_threads)} parallel portal worker(s) (Naukri).")
+            print_lg(f"Started {len(portal_threads)} parallel portal worker(s) (Naukri/Internet).")
 
         if selected_linkedin:
             # Start applying to jobs on LinkedIn

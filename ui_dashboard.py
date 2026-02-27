@@ -18,6 +18,7 @@ REPORT_FILES = {
     "applied": ROOT_DIR / "all excels" / "all_applied_applications_history.csv",
     "failed": ROOT_DIR / "all excels" / "all_failed_applications_history.csv",
     "naukri": ROOT_DIR / "all excels" / "naukri_jobs_history.csv",
+    "internet": ROOT_DIR / "all excels" / "internet_jobs_history.csv",
 }
 
 MAX_TABLE_ROWS = 250
@@ -44,13 +45,18 @@ class AutoApplyDashboard(tk.Tk):
         self.applied_count_var = tk.StringVar(value="0")
         self.failed_count_var = tk.StringVar(value="0")
         self.naukri_count_var = tk.StringVar(value="0")
+        self.internet_count_var = tk.StringVar(value="0")
 
         self.platform_mode_map = {
             "Ask via popup": None,
-            "All (LinkedIn + Naukri)": "all",
+            "All (LinkedIn + Naukri + Internet)": "all",
+            "All (LinkedIn + Naukri)": "linkedin+naukri",
             "LinkedIn only": "linkedin",
             "Naukri only": "naukri",
+            "Internet only": "internet",
             "LinkedIn + Naukri": "linkedin+naukri",
+            "LinkedIn + Internet": "linkedin+internet",
+            "Naukri + Internet": "naukri+internet",
         }
 
         self.tables: dict[str, ttk.Treeview] = {}
@@ -163,6 +169,8 @@ class AutoApplyDashboard(tk.Tk):
         ttk.Label(summary, textvariable=self.failed_count_var).pack(side="left", padx=(0, 16))
         ttk.Label(summary, text="Naukri:", font=("Helvetica", 11, "bold")).pack(side="left", padx=(0, 4))
         ttk.Label(summary, textvariable=self.naukri_count_var).pack(side="left", padx=(0, 16))
+        ttk.Label(summary, text="Internet:", font=("Helvetica", 11, "bold")).pack(side="left", padx=(0, 4))
+        ttk.Label(summary, textvariable=self.internet_count_var).pack(side="left", padx=(0, 16))
 
         notebook = ttk.Notebook(self)
         notebook.pack(fill="both", expand=True, padx=10, pady=(0, 10))
@@ -170,6 +178,7 @@ class AutoApplyDashboard(tk.Tk):
         self.tables["applied"] = self._create_table_tab(notebook, "Applied Report")
         self.tables["failed"] = self._create_table_tab(notebook, "Failed Report")
         self.tables["naukri"] = self._create_table_tab(notebook, "Naukri Report")
+        self.tables["internet"] = self._create_table_tab(notebook, "Internet Report")
 
         logs_tab = ttk.Frame(notebook)
         notebook.add(logs_tab, text="Logs")
@@ -287,6 +296,7 @@ class AutoApplyDashboard(tk.Tk):
         applied_headers, applied_rows, applied_total, applied_changed = self._read_report_cached("applied", REPORT_FILES["applied"])
         failed_headers, failed_rows, failed_total, failed_changed = self._read_report_cached("failed", REPORT_FILES["failed"])
         naukri_headers, naukri_rows, naukri_total, naukri_changed = self._read_report_cached("naukri", REPORT_FILES["naukri"])
+        internet_headers, internet_rows, internet_total, internet_changed = self._read_report_cached("internet", REPORT_FILES["internet"])
 
         if applied_changed:
             self._populate_tree(self.tables["applied"], applied_headers, applied_rows)
@@ -294,10 +304,13 @@ class AutoApplyDashboard(tk.Tk):
             self._populate_tree(self.tables["failed"], failed_headers, failed_rows)
         if naukri_changed:
             self._populate_tree(self.tables["naukri"], naukri_headers, naukri_rows)
+        if internet_changed:
+            self._populate_tree(self.tables["internet"], internet_headers, internet_rows)
 
         self.applied_count_var.set(str(applied_total))
         self.failed_count_var.set(str(failed_total))
         self.naukri_count_var.set(str(naukri_total))
+        self.internet_count_var.set(str(internet_total))
 
         logs_text, logs_changed = self._read_log_tail_cached()
         if logs_changed:

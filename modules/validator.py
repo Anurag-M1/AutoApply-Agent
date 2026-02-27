@@ -100,17 +100,24 @@ def validate_search() -> None | ValueError | TypeError:
             "ask",
             "linkedin",
             "naukri",
+            "internet",
             "linkedin+naukri",
+            "linkedin+internet",
+            "naukri+internet",
             "all",
         ],
     )
     check_boolean(enable_naukri_parallel, "enable_naukri_parallel")
+    check_boolean(enable_internet_parallel, "enable_internet_parallel")
+    check_boolean(internet_allow_auth, "internet_allow_auth")
     check_boolean(portal_run_in_background, "portal_run_in_background")
     check_boolean(portal_full_auto_apply, "portal_full_auto_apply")
     check_int(portal_max_pages, "portal_max_pages", 1)
     check_int(portal_max_jobs_per_term, "portal_max_jobs_per_term", 1)
     check_int(portal_wait_seconds, "portal_wait_seconds", 0)
     check_int(portal_submit_attempts, "portal_submit_attempts", 1)
+    check_int(internet_search_pages, "internet_search_pages", 1)
+    check_int(internet_max_jobs_per_term, "internet_max_jobs_per_term", 1)
     check_int(switch_number, "switch_number", 1)
     check_boolean(randomize_search_order, "randomize_search_order")
 
@@ -160,6 +167,7 @@ def validate_secrets() -> None | ValueError | TypeError:
     check_string(password, "password", min_length=5)
     check_string(naukri_username, "naukri_username")
     check_string(naukri_password, "naukri_password")
+    check_string(internet_account_password, "internet_account_password")
 
     check_boolean(use_AI, "use_AI")
     check_string(llm_api_key, "llm_api_key")

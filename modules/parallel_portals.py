@@ -4,7 +4,7 @@ import sys
 import threading
 from datetime import datetime
 from time import sleep
-from urllib.parse import quote_plus
+from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 from pathlib import Path
 
 from selenium import webdriver
@@ -360,6 +360,264 @@ def _naukri_search_url(term: str, location: str, page: int) -> str:
     return f"https://www.naukri.com/jobs-in-{slug_location}?k={q}&l={l}&pageNo={page}"
 
 
+def _internet_search_url(term: str, location: str, page: int) -> str:
+    query = quote_plus(f"{term} {location} jobs apply")
+    offset = max(0, (page - 1) * 30)
+    return f"https://html.duckduckgo.com/html/?q={query}&s={offset}"
+
+
+def _normalize_search_result_url(href: str) -> str:
+    if not href:
+        return ""
+    href = href.strip()
+    if href.startswith("//"):
+        href = "https:" + href
+    if href.startswith("/l/?") or "duckduckgo.com/l/?" in href:
+        parsed = urlparse(href if href.startswith("http") else f"https://duckduckgo.com{href}")
+        uddg = parse_qs(parsed.query).get("uddg", [])
+        if uddg and uddg[0]:
+            return unquote(uddg[0]).strip()
+    return href
+
+
+def _looks_like_job_link(title: str, href: str) -> bool:
+    text = f"{title} {href}".lower()
+    include_tokens = [
+        "job",
+        "jobs",
+        "career",
+        "careers",
+        "apply",
+        "vacancy",
+        "opening",
+        "greenhouse",
+        "lever.co",
+        "workdayjobs",
+        "smartrecruiters",
+        "ashbyhq",
+        "bamboohr",
+        "icims",
+    ]
+    exclude_tokens = [
+        "youtube.com",
+        "facebook.com",
+        "instagram.com",
+        "wikipedia.org",
+    ]
+    if any(token in text for token in exclude_tokens):
+        return False
+    return any(token in text for token in include_tokens)
+
+
+def _extract_internet_links(driver: webdriver.Chrome) -> list[tuple[str, str, str]]:
+    selectors = [
+        "a.result__a",
+        "a[data-testid='result-title-a']",
+        "h2 a",
+    ]
+    jobs: list[tuple[str, str, str]] = []
+    unique_links: set[str] = set()
+    for selector in selectors:
+        try:
+            anchors = driver.find_elements(By.CSS_SELECTOR, selector)
+        except Exception:
+            anchors = []
+        for anchor in anchors:
+            try:
+                raw_href = anchor.get_attribute("href") or ""
+                href = _normalize_search_result_url(raw_href)
+                if not href or not href.startswith("http"):
+                    continue
+                if href in unique_links:
+                    continue
+                title = (anchor.text or anchor.get_attribute("title") or "").strip()
+                if len(title) < 3:
+                    continue
+                if not _looks_like_job_link(title, href):
+                    continue
+
+                parsed = urlparse(href)
+                company = parsed.netloc.replace("www.", "") or "web"
+                unique_links.add(href)
+                jobs.append((title, company, href))
+            except Exception:
+                continue
+    return jobs
+
+
+def _has_visible_password_input(driver: webdriver.Chrome) -> bool:
+    try:
+        password_inputs = driver.find_elements(By.XPATH, "//input[@type='password']")
+    except Exception:
+        password_inputs = []
+    for password_input in password_inputs:
+        try:
+            if password_input.is_displayed():
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _has_visible_auth_cta(driver: webdriver.Chrome) -> bool:
+    auth_xpaths = [
+        "//button[contains(translate(., 'SIGN IN', 'sign in'), 'sign in')]",
+        "//button[contains(translate(., 'LOG IN', 'log in'), 'log in')]",
+        "//button[contains(translate(., 'LOGIN', 'login'), 'login')]",
+        "//button[contains(translate(., 'SIGN UP', 'sign up'), 'sign up')]",
+        "//button[contains(translate(., 'REGISTER', 'register'), 'register')]",
+        "//a[contains(translate(., 'SIGN IN', 'sign in'), 'sign in')]",
+        "//a[contains(translate(., 'LOGIN', 'login'), 'login')]",
+        "//a[contains(translate(., 'SIGN UP', 'sign up'), 'sign up')]",
+        "//a[contains(translate(., 'REGISTER', 'register'), 'register')]",
+    ]
+    return _find_visible_by_xpath(driver, auth_xpaths) is not None
+
+
+def _is_login_gate(driver: webdriver.Chrome) -> bool:
+    try:
+        current_url = (driver.current_url or "").lower()
+    except Exception:
+        current_url = ""
+    url_gate_tokens = ["/login", "/signin", "/sign-in", "/signup", "/sign-up", "/register", "/auth"]
+
+    if _has_visible_password_input(driver):
+        return True
+    if any(token in current_url for token in url_gate_tokens) and _has_visible_auth_cta(driver):
+        return True
+    try:
+        page_lower = (driver.page_source or "").lower()
+    except Exception:
+        page_lower = ""
+    login_tokens = [
+        "sign in",
+        "log in",
+        "login with",
+        "create account",
+        "continue with google",
+        "authentication required",
+    ]
+    if any(token in page_lower for token in login_tokens):
+        if "apply" in page_lower and "resume" in page_lower:
+            return False
+        return True
+    return False
+
+
+def _attempt_internet_auth(
+    driver: webdriver.Chrome,
+    profile: dict,
+    auth_password: str,
+    wait_seconds: int,
+) -> tuple[bool, str]:
+    email = (profile.get("email") or "").strip()
+    phone = (profile.get("phone") or "").strip()
+    full_name = (profile.get("full_name") or "").strip()
+    first_name = (profile.get("first_name") or "").strip()
+    last_name = (profile.get("last_name") or "").strip()
+    password_value = (auth_password or "").strip()
+
+    if not email:
+        return False, "Missing email for internet login/signup"
+    if not password_value:
+        return False, "Missing password for internet login/signup"
+
+    email_selectors = [
+        "input[type='email']",
+        "input[name='email']",
+        "input[id*='email']",
+        "input[autocomplete='email']",
+        "input[placeholder*='Email']",
+        "input[placeholder*='email']",
+        "input[name='username']",
+        "input[id*='user']",
+    ]
+    password_selectors = [
+        "input[type='password']",
+        "input[name='password']",
+        "input[id*='password']",
+        "input[autocomplete='current-password']",
+        "input[autocomplete='new-password']",
+    ]
+    confirm_password_selectors = [
+        "input[name*='confirm']",
+        "input[id*='confirm']",
+        "input[placeholder*='Confirm']",
+        "input[placeholder*='confirm']",
+    ]
+    phone_selectors = [
+        "input[type='tel']",
+        "input[name*='phone']",
+        "input[id*='phone']",
+        "input[autocomplete='tel']",
+    ]
+    first_name_selectors = [
+        "input[name*='first']",
+        "input[id*='first']",
+        "input[placeholder*='First']",
+        "input[placeholder*='first']",
+    ]
+    last_name_selectors = [
+        "input[name*='last']",
+        "input[id*='last']",
+        "input[placeholder*='Last']",
+        "input[placeholder*='last']",
+    ]
+    full_name_selectors = [
+        "input[name='name']",
+        "input[id='name']",
+        "input[name*='full']",
+        "input[id*='full']",
+        "input[autocomplete='name']",
+        "input[placeholder*='Full']",
+        "input[placeholder*='Name']",
+    ]
+
+    for _ in range(3):
+        _fill_input(driver, email_selectors, email)
+        _fill_input(driver, password_selectors, password_value)
+        _fill_input(driver, confirm_password_selectors, password_value)
+        _fill_input(driver, phone_selectors, phone)
+        _fill_input(driver, first_name_selectors, first_name or full_name)
+        _fill_input(driver, last_name_selectors, last_name)
+        _fill_input(driver, full_name_selectors, full_name)
+
+        clicked = _click_if_available(
+            driver,
+            css_selectors=[
+                "button[type='submit']",
+                "button[name='login']",
+                "button[name='signin']",
+                "button[name='signup']",
+            ],
+            xpath_selectors=[
+                "//button[contains(translate(., 'SIGN IN', 'sign in'), 'sign in')]",
+                "//button[contains(translate(., 'LOG IN', 'log in'), 'log in')]",
+                "//button[contains(translate(., 'LOGIN', 'login'), 'login')]",
+                "//button[contains(translate(., 'SIGN UP', 'sign up'), 'sign up')]",
+                "//button[contains(translate(., 'REGISTER', 'register'), 'register')]",
+                "//button[contains(translate(., 'CREATE ACCOUNT', 'create account'), 'create account')]",
+                "//button[contains(translate(., 'CONTINUE', 'continue'), 'continue')]",
+                "//a[contains(translate(., 'SIGN IN', 'sign in'), 'sign in')]",
+                "//a[contains(translate(., 'SIGN UP', 'sign up'), 'sign up')]",
+            ],
+        )
+        if not clicked:
+            password_input = _find_visible_by_css(driver, password_selectors)
+            if password_input:
+                try:
+                    password_input.send_keys(Keys.ENTER)
+                    clicked = True
+                except Exception:
+                    pass
+
+        sleep(wait_seconds + 1)
+        if not _is_login_gate(driver):
+            return True, "Authenticated"
+
+    return False, "Login/signup attempt did not pass auth gate"
+
+
 def _check_apply_success(driver: webdriver.Chrome) -> tuple[bool, str]:
     page_lower = driver.page_source.lower()
     success_tokens = [
@@ -564,6 +822,85 @@ def _apply_to_portal_job(
         return False, "error", str(e)
 
 
+def _apply_to_internet_job(
+    driver: webdriver.Chrome,
+    link: str,
+    resume_path: str,
+    profile: dict,
+    submit_attempts: int,
+    wait_seconds: int,
+    allow_auth: bool,
+    auth_password: str,
+) -> tuple[bool, str, str]:
+    try:
+        driver.get(link)
+        sleep(wait_seconds)
+
+        if _is_login_gate(driver):
+            if not allow_auth:
+                return False, "login_required", "Login/signup wall detected"
+            auth_ok, auth_note = _attempt_internet_auth(
+                driver=driver,
+                profile=profile,
+                auth_password=auth_password,
+                wait_seconds=wait_seconds,
+            )
+            if not auth_ok:
+                return False, "login_required", auth_note
+
+        success, token = _check_apply_success(driver)
+        if success:
+            return True, "already_applied", token
+
+        _upload_resume_if_needed(driver, resume_path)
+        _fill_basic_apply_form(driver, profile)
+
+        action_selectors = [
+            "//button[contains(translate(., 'APPLY NOW', 'apply now'), 'apply')]",
+            "//a[contains(translate(., 'APPLY NOW', 'apply now'), 'apply')]",
+            "//button[contains(translate(., 'CONTINUE', 'continue'), 'continue')]",
+            "//button[contains(translate(., 'SUBMIT APPLICATION', 'submit application'), 'submit')]",
+            "//input[@type='submit']",
+        ]
+
+        clicked_any = False
+        for _ in range(submit_attempts):
+            success, token = _check_apply_success(driver)
+            if success:
+                return True, "submitted", token
+
+            action_button = _find_visible_by_xpath(driver, action_selectors)
+            if not action_button:
+                continue
+            try:
+                action_button.click()
+            except Exception:
+                driver.execute_script("arguments[0].click();", action_button)
+            clicked_any = True
+            sleep(wait_seconds)
+
+            if _is_login_gate(driver):
+                if not allow_auth:
+                    return False, "login_required", "Redirected to login while applying"
+                auth_ok, auth_note = _attempt_internet_auth(
+                    driver=driver,
+                    profile=profile,
+                    auth_password=auth_password,
+                    wait_seconds=wait_seconds,
+                )
+                if not auth_ok:
+                    return False, "login_required", auth_note
+
+        success, token = _check_apply_success(driver)
+        if success:
+            return True, "submitted", token
+        if clicked_any:
+            return False, "incomplete", "Apply actions clicked but no submission confirmation"
+        return False, "manual_review", "No automatable apply/submit action found"
+    except Exception as e:
+        return False, "error", str(e)
+
+
 def _portal_worker(
     portal: str,
     search_terms: list[str],
@@ -685,16 +1022,114 @@ def _portal_worker(
         print_lg(f"[{portal}] Worker completed. total_saved={total_saved} csv='{csv_path}'")
 
 
+def _internet_worker(
+    search_terms: list[str],
+    search_location: str,
+    search_pages: int,
+    max_jobs_per_term: int,
+    wait_seconds: int,
+    run_headless: bool,
+    full_auto_apply: bool,
+    submit_attempts: int,
+    allow_auth: bool,
+    auth_password: str,
+    resume_path: str,
+    profile: dict,
+) -> None:
+    portal = "internet"
+    csv_path = _portal_csv_path(portal)
+    _ensure_csv(csv_path)
+    existing_links = _load_existing_links(csv_path)
+    total_saved = 0
+
+    try:
+        driver = _create_worker_driver(headless=run_headless)
+    except Exception as e:
+        print_lg("[internet] Failed to create worker browser session.", e)
+        return
+
+    try:
+        print_lg(f"[internet] Worker started. terms={len(search_terms)}, location='{search_location}'")
+        for term in search_terms:
+            term_count = 0
+            duplicate_skip_count = 0
+            for page in range(1, search_pages + 1):
+                url = _internet_search_url(term, search_location, page)
+                try:
+                    driver.get(url)
+                    sleep(wait_seconds)
+                    jobs = _extract_internet_links(driver)
+                    print_lg(f"[internet] term='{term}' page={page} extracted_jobs={len(jobs)}")
+                except Exception as e:
+                    print_lg(f"[internet] Failed on term='{term}' page={page}", e)
+                    continue
+
+                for title, company, link in jobs:
+                    if term_count >= max_jobs_per_term:
+                        break
+                    if link in existing_links:
+                        duplicate_skip_count += 1
+                        continue
+                    existing_links.add(link)
+
+                    applied = False
+                    status = "discovered"
+                    notes = ""
+                    if full_auto_apply:
+                        applied, status, notes = _apply_to_internet_job(
+                            driver=driver,
+                            link=link,
+                            resume_path=resume_path,
+                            profile=profile,
+                            submit_attempts=submit_attempts,
+                            wait_seconds=wait_seconds,
+                            allow_auth=allow_auth,
+                            auth_password=auth_password,
+                        )
+
+                    row = {
+                        "Date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "Portal": portal,
+                        "Search Term": term,
+                        "Location": search_location,
+                        "Job Title": title,
+                        "Company": company,
+                        "Job Link": link,
+                        "Applied": str(applied),
+                        "Status": status,
+                        "Notes": notes,
+                    }
+                    if _append_rows(csv_path, [row]):
+                        total_saved += 1
+                    term_count += 1
+                    print_lg(f"[internet] saved row status={status} applied={applied} total_saved={total_saved}")
+
+                if term_count >= max_jobs_per_term:
+                    break
+            print_lg(f"[internet] term='{term}' processed={term_count} duplicates_skipped={duplicate_skip_count}")
+    finally:
+        try:
+            driver.quit()
+        except Exception:
+            pass
+        print_lg(f"[internet] Worker completed. total_saved={total_saved} csv='{csv_path}'")
+
+
 def start_parallel_portal_workers(
     search_terms: list[str],
     search_location: str,
     enable_naukri: bool,
+    enable_internet: bool,
     max_pages: int,
     max_jobs_per_term: int,
     wait_seconds: int,
     run_headless: bool,
     full_auto_apply: bool,
     submit_attempts: int,
+    internet_search_pages: int,
+    internet_max_jobs_per_term: int,
+    internet_allow_auth: bool,
+    internet_auth_password: str,
     resume_path: str,
     profile: dict,
     naukri_username: str,
@@ -725,5 +1160,28 @@ def start_parallel_portal_workers(
         )
         naukri_thread.start()
         threads.append(naukri_thread)
+
+    if enable_internet:
+        internet_thread = threading.Thread(
+            target=_internet_worker,
+            kwargs={
+                "search_terms": search_terms,
+                "search_location": search_location,
+                "search_pages": internet_search_pages,
+                "max_jobs_per_term": internet_max_jobs_per_term,
+                "wait_seconds": wait_seconds,
+                "run_headless": run_headless,
+                "full_auto_apply": full_auto_apply,
+                "submit_attempts": submit_attempts,
+                "allow_auth": internet_allow_auth,
+                "auth_password": internet_auth_password,
+                "resume_path": resume_path,
+                "profile": profile,
+            },
+            daemon=False,
+            name="internet-worker",
+        )
+        internet_thread.start()
+        threads.append(internet_thread)
 
     return threads

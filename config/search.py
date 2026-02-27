@@ -1,14 +1,20 @@
-search_terms = ["Software Engineer", "Software Developer", "Python Developer", "AI Engineer", "ML Engineer", "Data Scientist", "Data Analyst", "Gen AI Engineer", "MLOps", "Product Manager"]
+search_terms = ["Python Developer", "AI Engineer", "ML Engineer", "Data Scientist", "Data Analyst", "Gen AI Engineer", "MLOps", "Software Engineer", "Software Developer", "Product Manager"]
 search_location = "India"
 
 # Platform selection mode:
 # - "ask" shows a popup each run to choose platform(s)
-# - "linkedin", "naukri", "linkedin+naukri", "all"
+# - "linkedin", "naukri", "internet", "linkedin+naukri", "linkedin+internet", "naukri+internet", "all"
 # - "all"
 platform_choice = "ask"
 
 # Run parallel job discovery on Naukri along with LinkedIn.
 enable_naukri_parallel = True
+
+# Run internet-wide job discovery worker (searches web and attempts no-login apply flows).
+enable_internet_parallel = True
+
+# If internet flow hits login/signup gate, attempt auth with configured credentials.
+internet_allow_auth = True
 
 # Run Naukri worker in headless mode.
 portal_run_in_background = False
@@ -27,6 +33,12 @@ portal_wait_seconds = 3
 
 # Max submit clicks/check loops per job apply flow.
 portal_submit_attempts = 3
+
+# Pages of internet search results to scan per term.
+internet_search_pages = 1
+
+# Max internet links to process per term.
+internet_max_jobs_per_term = 20
 
 randomize_search_order = False 
 sort_by = ""                     
