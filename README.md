@@ -2,7 +2,7 @@
 
 Automates job search/apply workflows for LinkedIn, Naukri, and internet-discovered openings, with a desktop dashboard for run control and reporting.
 
-Designed and Developed by Anurag Singh
+<img width="1394" height="895" alt="AutoApply Agent" src="https://github.com/user-attachments/assets/ca5a0622-bf7b-4120-a5a8-c8db555abcd2" />
 
 ## Features
 
