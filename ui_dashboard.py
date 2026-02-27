@@ -19,6 +19,7 @@ REPORT_FILES = {
     "failed": ROOT_DIR / "all excels" / "all_failed_applications_history.csv",
     "naukri": ROOT_DIR / "all excels" / "naukri_jobs_history.csv",
     "internet": ROOT_DIR / "all excels" / "internet_jobs_history.csv",
+    "referrals": ROOT_DIR / "all excels" / "linkedin_referral_tracker.csv",
 }
 
 MAX_TABLE_ROWS = 250
@@ -46,6 +47,7 @@ class AutoApplyDashboard(tk.Tk):
         self.failed_count_var = tk.StringVar(value="0")
         self.naukri_count_var = tk.StringVar(value="0")
         self.internet_count_var = tk.StringVar(value="0")
+        self.referral_count_var = tk.StringVar(value="0")
 
         self.platform_mode_map = {
             "Ask via popup": None,
@@ -171,6 +173,8 @@ class AutoApplyDashboard(tk.Tk):
         ttk.Label(summary, textvariable=self.naukri_count_var).pack(side="left", padx=(0, 16))
         ttk.Label(summary, text="Internet:", font=("Helvetica", 11, "bold")).pack(side="left", padx=(0, 4))
         ttk.Label(summary, textvariable=self.internet_count_var).pack(side="left", padx=(0, 16))
+        ttk.Label(summary, text="Referrals:", font=("Helvetica", 11, "bold")).pack(side="left", padx=(0, 4))
+        ttk.Label(summary, textvariable=self.referral_count_var).pack(side="left", padx=(0, 16))
 
         notebook = ttk.Notebook(self)
         notebook.pack(fill="both", expand=True, padx=10, pady=(0, 10))
@@ -179,6 +183,7 @@ class AutoApplyDashboard(tk.Tk):
         self.tables["failed"] = self._create_table_tab(notebook, "Failed Report")
         self.tables["naukri"] = self._create_table_tab(notebook, "Naukri Report")
         self.tables["internet"] = self._create_table_tab(notebook, "Internet Report")
+        self.tables["referrals"] = self._create_table_tab(notebook, "Referrals Report")
 
         logs_tab = ttk.Frame(notebook)
         notebook.add(logs_tab, text="Logs")
@@ -297,6 +302,7 @@ class AutoApplyDashboard(tk.Tk):
         failed_headers, failed_rows, failed_total, failed_changed = self._read_report_cached("failed", REPORT_FILES["failed"])
         naukri_headers, naukri_rows, naukri_total, naukri_changed = self._read_report_cached("naukri", REPORT_FILES["naukri"])
         internet_headers, internet_rows, internet_total, internet_changed = self._read_report_cached("internet", REPORT_FILES["internet"])
+        referral_headers, referral_rows, referral_total, referral_changed = self._read_report_cached("referrals", REPORT_FILES["referrals"])
 
         if applied_changed:
             self._populate_tree(self.tables["applied"], applied_headers, applied_rows)
@@ -306,11 +312,14 @@ class AutoApplyDashboard(tk.Tk):
             self._populate_tree(self.tables["naukri"], naukri_headers, naukri_rows)
         if internet_changed:
             self._populate_tree(self.tables["internet"], internet_headers, internet_rows)
+        if referral_changed:
+            self._populate_tree(self.tables["referrals"], referral_headers, referral_rows)
 
         self.applied_count_var.set(str(applied_total))
         self.failed_count_var.set(str(failed_total))
         self.naukri_count_var.set(str(naukri_total))
         self.internet_count_var.set(str(internet_total))
+        self.referral_count_var.set(str(referral_total))
 
         logs_text, logs_changed = self._read_log_tail_cached()
         if logs_changed:

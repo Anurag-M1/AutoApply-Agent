@@ -7,14 +7,20 @@ Automates job search/apply workflows for LinkedIn, Naukri, and internet-discover
 ## Features
 
 - LinkedIn Easy Apply automation
+- LinkedIn experience handling: all experience answers are force-filled as `0` (no experience)
 - Naukri parallel worker (discover + optional apply flow)
 - Internet worker: searches web results and attempts apply flows on discovered job pages
 - Internet auth automation: if login/signup is required, bot can try auth using configured email/phone/password
+- LinkedIn referral automation:
+  - Finds likely referrers at applied company
+  - Sends connection requests
+  - Checks accepted connections
+  - Sends formal referral follow-up after configured delay (default 2 days)
 - Platform selection: `Ask via popup`, `LinkedIn only`, `Naukri only`, `Internet only`, and combinations
 - Dashboard UI with:
   - Run / Stop controls
   - Live logs
-  - Applied / Failed / Naukri / Internet reports
+  - Applied / Failed / Naukri / Internet / Referrals reports
   - Auto-refresh report counts
 - Gemini integration for dynamic question answering
 
@@ -24,6 +30,7 @@ Automates job search/apply workflows for LinkedIn, Naukri, and internet-discover
 - `ui_dashboard.py`: desktop control panel and report viewer
 - `modules/open_chrome.py`: Chrome session bootstrap for LinkedIn
 - `modules/parallel_portals.py`: Naukri + internet worker logic
+- `modules/referral_engine.py`: LinkedIn referrer discovery, tracking, and follow-up messaging
 - `config/`: search/settings/secrets/personals/questions
 - `all excels/`: CSV reports
 - `logs/`: logs and screenshots
@@ -65,6 +72,7 @@ Edit before running:
 - `config/questions.py`
   - `default_resume_path`
   - question defaults
+  - `years_of_experience` can remain `"0"` (LinkedIn Easy Apply experience inputs are forced to `0`)
 - `config/search.py`
   - `platform_choice = "ask"` (recommended)
   - `platform_choice` allowed values:
@@ -76,6 +84,12 @@ Edit before running:
   - `internet_allow_auth = True`
   - `internet_search_pages = 1`
   - `internet_max_jobs_per_term = 20`
+- `config/settings.py`
+  - `enable_linkedin_referrals = True`
+  - `referral_candidates_per_job = 3`
+  - `referral_followup_days = 2`
+  - `referral_max_followup_checks_per_run = 20`
+  - `referral_tracker_file = "all excels/linkedin_referral_tracker.csv"`
 
 ## Run
 
@@ -95,6 +109,7 @@ In dashboard:
    - Failed Report
    - Naukri Report
    - Internet Report
+   - Referrals Report
    - Logs
 
 ### CLI
@@ -136,6 +151,15 @@ Rows in `all excels/internet_jobs_history.csv` include:
 - `all excels/all_failed_applications_history.csv`
 - `all excels/naukri_jobs_history.csv`
 - `all excels/internet_jobs_history.csv`
+- `all excels/linkedin_referral_tracker.csv`
+
+## Referral Tracker Status
+
+Rows in `all excels/linkedin_referral_tracker.csv` include:
+
+- `Connection Status`: `sent`, `pending`, `accepted`, `not_connected`, `unknown`, `failed`
+- `Followup Due At`: when formal referral message becomes eligible
+- `Followup Sent`: `True` when final referral request was sent
 
 ## Troubleshooting
 
@@ -160,6 +184,17 @@ Rows in `all excels/internet_jobs_history.csv` include:
 - Start with small scope first:
   - `internet_search_pages = 1`
   - `internet_max_jobs_per_term = 5`
+
+### Referral outreach not sending
+
+- Keep LinkedIn session logged in and avoid closing message popups manually during run
+- Some profiles restrict invites/messages unless you are connected or have premium InMail
+- Follow-up sends only after `referral_followup_days` from acceptance
+
+### Experience still showing high years in form
+
+- Bot now forces all LinkedIn experience-related answers/inputs to `0`
+- If a site outside LinkedIn overrides input after submit, that is portal-side behavior and may need manual check
 
 ### SSL cert error on macOS
 

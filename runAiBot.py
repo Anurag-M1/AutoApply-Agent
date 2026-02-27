@@ -35,6 +35,10 @@ from modules.helpers import *
 from modules.clickers_and_finders import *
 from modules.validator import validate_config
 from modules.parallel_portals import start_parallel_portal_workers
+from modules.referral_engine import (
+    queue_referral_candidates_for_job,
+    process_referral_followups,
+)
 
 if use_AI:
     from modules.ai.geminiConnections import gemini_create_client, gemini_extract_skills, gemini_answer_question
@@ -215,10 +219,31 @@ def apply_filters() -> None:
     '''
     set_search_location()
 
+    def click_show_results() -> bool:
+        xpaths = [
+            '//button[contains(translate(@aria-label, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "apply current filters to show")]',
+            '//button[contains(translate(@aria-label, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "show results")]',
+            '//button[contains(translate(normalize-space(.), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "show results")]',
+            '//button[contains(translate(normalize-space(.), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "results")]',
+        ]
+        for xp in xpaths:
+            try:
+                btn = driver.find_element(By.XPATH, xp)
+                scroll_to_view(driver, btn)
+                if click_with_fallback(driver, btn, actions=actions, label="Show results"):
+                    buffer(click_gap)
+                    return True
+            except Exception:
+                continue
+        return False
+
     try:
         recommended_wait = 1 if click_gap < 1 else 0
 
-        wait.until(EC.presence_of_element_located((By.XPATH, '//button[normalize-space()="All filters"]'))).click()
+        all_filters_btn = wait.until(EC.presence_of_element_located((By.XPATH, '//button[normalize-space()="All filters"]')))
+        scroll_to_view(driver, all_filters_btn)
+        if not click_with_fallback(driver, all_filters_btn, actions=actions, label="All filters"):
+            raise RuntimeError("Unable to click All filters button.")
         buffer(recommended_wait)
 
         wait_span_click(driver, sort_by)
@@ -254,17 +279,20 @@ def apply_filters() -> None:
         multi_sel_noWait(driver, commitments)
         if benefits or commitments: buffer(recommended_wait)
 
-        show_results_button: WebElement = driver.find_element(By.XPATH, '//button[contains(translate(@aria-label, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "apply current filters to show")]')
-        show_results_button.click()
+        if not click_show_results():
+            raise RuntimeError("Unable to click Show results button.")
 
         global pause_after_filters
         if pause_after_filters and "Turn off Pause after search" == pyautogui.confirm("These are your configured search results and filter. It is safe to change them while this dialog is open, any changes later could result in errors and skipping this search run.", "Please check your results", ["Turn off Pause after search", "Look's good, Continue"]):
             pause_after_filters = False
 
     except Exception as e:
-        print_lg("Setting the preferences failed!")
-        pyautogui.confirm(f"Faced error while applying filters. Please make sure correct filters are selected, click on show results and click on any button of this dialog, I know it sucks. Can't turn off Pause after search when error occurs! ERROR: {e}", ["Doesn't look good, but Continue XD", "Look's good, Continue"])
-        # print_lg(e)
+        print_lg("Setting the preferences had issues. Continuing with best-effort filter state.", e)
+        if not click_show_results():
+            try:
+                actions.send_keys(Keys.ESCAPE).perform()
+            except Exception:
+                pass
 
 
 
@@ -442,6 +470,39 @@ def answer_common_questions(label: str, answer: str) -> str:
     return answer
 
 
+def is_experience_question(label: str) -> bool:
+    l = (label or "").lower()
+    if "experience" in l or "yoe" in l or "yrs" in l:
+        return True
+    if ("year" in l or "month" in l) and any(token in l for token in ["work", "professional", "industry", "employment"]):
+        return True
+    return False
+
+
+def pick_zero_experience_option(options: list[str]) -> str | None:
+    if not options:
+        return None
+    ranked_keywords = [
+        ["0", "year"],
+        ["0-1"],
+        ["fresher"],
+        ["no experience"],
+        ["less than 1"],
+        ["<1"],
+        ["entry level"],
+        ["no"],
+    ]
+    lowered = [(opt, (opt or "").strip().lower()) for opt in options]
+    for keys in ranked_keywords:
+        for original, low in lowered:
+            if all(k in low for k in keys):
+                return original
+    for original, low in lowered:
+        if low.strip() in {"0", "0.0"}:
+            return original
+    return None
+
+
 # Function to answer the questions for Easy Apply
 def answer_questions(modal: WebElement, questions_list: set, work_location: str, job_description: str | None = None ) -> set:
     # Get all questions from the page
@@ -471,7 +532,10 @@ def answer_questions(modal: WebElement, questions_list: set, work_location: str,
                 optionsText = [option.text for option in select.options]
                 options = "".join([f' "{option}",' for option in optionsText])
             prev_answer = selected_option
-            if overwrite_previous_answers or selected_option == "Select an option":
+            force_experience = is_experience_question(label)
+            if force_experience or overwrite_previous_answers or selected_option == "Select an option":
+                if force_experience:
+                    answer = pick_zero_experience_option(optionsText) or "0"
                 if 'email' in label or 'phone' in label: 
                     answer = prev_answer
                 elif 'gender' in label or 'sex' in label: 
@@ -521,11 +585,18 @@ def answer_questions(modal: WebElement, questions_list: set, work_location: str,
                                 foundOption = True
                                 break
                     if not foundOption:
-                        #TODO: Use AI to answer the question need to be implemented logic to extract the options for the question
-                        print_lg(f'Failed to find an option with text "{answer}" for question labelled "{label_org}", answering randomly!')
-                        select.select_by_index(randint(1, len(select.options)-1))
-                        answer = select.first_selected_option.text
-                        randomly_answered_questions.add((f'{label_org} [ {options} ]',"select"))
+                        if force_experience:
+                            try:
+                                select.select_by_index(0)
+                                answer = select.first_selected_option.text
+                            except Exception:
+                                answer = "0"
+                        else:
+                            #TODO: Use AI to answer the question need to be implemented logic to extract the options for the question
+                            print_lg(f'Failed to find an option with text "{answer}" for question labelled "{label_org}", answering randomly!')
+                            select.select_by_index(randint(1, len(select.options)-1))
+                            answer = select.first_selected_option.text
+                            randomly_answered_questions.add((f'{label_org} [ {options} ]',"select"))
             questions_list.add((f'{label_org} [ {options} ]', answer, "select", prev_answer))
             continue
         
@@ -551,7 +622,14 @@ def answer_questions(modal: WebElement, questions_list: set, work_location: str,
                 if option.is_selected(): prev_answer = options_labels[-1]
                 label_org += f' {options_labels[-1]},'
 
-            if overwrite_previous_answers or prev_answer is None:
+            force_experience = is_experience_question(label)
+            if force_experience or overwrite_previous_answers or prev_answer is None:
+                if force_experience:
+                    zero_option = pick_zero_experience_option(options_labels)
+                    if zero_option:
+                        answer = zero_option
+                    else:
+                        answer = "No"
                 if 'citizenship' in label or 'employment eligibility' in label: answer = us_citizenship
                 elif 'veteran' in label or 'protected' in label: answer = veteran_status
                 elif 'disability' in label or 'handicapped' in label: 
@@ -598,8 +676,11 @@ def answer_questions(modal: WebElement, questions_list: set, work_location: str,
             label = label_org.lower()
 
             prev_answer = text.get_attribute("value")
-            if not prev_answer or overwrite_previous_answers:
-                if 'experience' in label or 'years' in label: answer = years_of_experience
+            force_experience = is_experience_question(label)
+            if force_experience or not prev_answer or overwrite_previous_answers:
+                if force_experience:
+                    answer = "0"
+                if force_experience or 'experience' in label or 'years' in label: answer = "0"
                 elif 'phone' in label or 'mobile' in label: answer = phone_number
                 elif 'street' in label: answer = street
                 elif 'city' in label or 'location' in label or 'address' in label:
@@ -643,7 +724,9 @@ def answer_questions(modal: WebElement, questions_list: set, work_location: str,
                 elif 'zip' in label or 'postal' in label or 'code' in label: answer = zipcode
                 elif 'country' in label: answer = country
                 else: answer = answer_common_questions(label,answer)
-                if answer == "":
+                if force_experience:
+                    answer = "0"
+                elif answer == "":
                     if use_AI and aiClient:
                         try:
                             answer = gemini_answer_question(aiClient, label_org, options=None, question_type="text", job_description=job_description, about_company=None, user_information_all=user_information_all)
@@ -899,7 +982,7 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                     date_applied = "Pending"
                     hr_link = "Unknown"
                     hr_name = "Unknown"
-                    connect_request = "In Development" # Still in development
+                    connect_request = "Not attempted"
                     date_listed = "Unknown"
                     skills = "Needs an AI" # Still in development
                     resume = "Pending"
@@ -1052,6 +1135,29 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                             print_lg("\n###############  Daily application limit for Easy Apply is reached!  ###############\n")
                             return
                         if skip: continue
+
+                    if enable_linkedin_referrals and application_link == "Easy Applied" and date_applied != "Pending":
+                        try:
+                            connect_request = queue_referral_candidates_for_job(
+                                driver=driver,
+                                tracker_file=referral_tracker_file,
+                                job_id=job_id,
+                                job_title=title,
+                                company=company,
+                                job_link=job_link,
+                                date_applied=date_applied,
+                                max_candidates=referral_candidates_per_job,
+                                followup_days=referral_followup_days,
+                                sender_first_name=first_name,
+                                sender_profile_link=linkedIn,
+                            )
+                        except Exception as referral_queue_error:
+                            connect_request = f"Referral queue failed: {referral_queue_error}"
+                            print_lg(connect_request)
+                    elif not enable_linkedin_referrals:
+                        connect_request = "Referral automation disabled"
+                    else:
+                        connect_request = "Referral skipped: not Easy Apply success"
 
                     submitted_jobs(job_id, title, company, work_location, work_style, description, experience_required, skills, hr_name, hr_link, resume, reposted, date_listed, date_applied, job_link, application_link, questions_list, connect_request)
                     if uploaded:   useNewResume = False
@@ -1231,6 +1337,19 @@ def main() -> None:
         else:
             tabs_count = 0
             print_lg("LinkedIn flow disabled by selected platform option.")
+
+        if selected_linkedin and enable_linkedin_referrals:
+            try:
+                followup_summary = process_referral_followups(
+                    driver=driver,
+                    tracker_file=referral_tracker_file,
+                    max_checks=referral_max_followup_checks_per_run,
+                    followup_days=referral_followup_days,
+                    sender_first_name=first_name,
+                )
+                print_lg(f"[referral] followup scan summary: {followup_summary}")
+            except Exception as referral_followup_error:
+                print_lg("Referral followup scan failed.", referral_followup_error)
 
         if use_AI and selected_linkedin:
             aiClient = gemini_create_client()

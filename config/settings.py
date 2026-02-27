@@ -16,3 +16,10 @@ smooth_scroll = False
 keep_screen_awake = True       
 stealth_mode = False
 showAiErrorAlerts = False            
+
+# LinkedIn referral outreach automation
+enable_linkedin_referrals = True
+referral_candidates_per_job = 3
+referral_followup_days = 2
+referral_max_followup_checks_per_run = 20
+referral_tracker_file = "all excels/linkedin_referral_tracker.csv"

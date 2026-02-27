@@ -210,6 +210,11 @@ def validate_settings() -> None | ValueError | TypeError:
     check_boolean(smooth_scroll, "smooth_scroll")
     check_boolean(keep_screen_awake, "keep_screen_awake")
     check_boolean(stealth_mode, "stealth_mode")
+    check_boolean(enable_linkedin_referrals, "enable_linkedin_referrals")
+    check_int(referral_candidates_per_job, "referral_candidates_per_job", 1)
+    check_int(referral_followup_days, "referral_followup_days", 1)
+    check_int(referral_max_followup_checks_per_run, "referral_max_followup_checks_per_run", 1)
+    check_string(referral_tracker_file, "referral_tracker_file", min_length=1)
 
 
 
