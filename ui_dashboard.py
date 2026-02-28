@@ -43,11 +43,14 @@ class AutoApplyDashboard(tk.Tk):
         self.status_var = tk.StringVar(value="Idle")
         self.last_run_var = tk.StringVar(value="Never")
         self.platform_mode_var = tk.StringVar(value="Ask via popup")
+        self.referral_mode_var = tk.StringVar(value="Referrals: OFF")
         self.applied_count_var = tk.StringVar(value="0")
         self.failed_count_var = tk.StringVar(value="0")
         self.naukri_count_var = tk.StringVar(value="0")
         self.internet_count_var = tk.StringVar(value="0")
         self.referral_count_var = tk.StringVar(value="0")
+        self.referrals_for_next_run = False
+        self.referral_toggle_button: ttk.Button | None = None
 
         self.platform_mode_map = {
             "Ask via popup": None,
@@ -144,6 +147,8 @@ class AutoApplyDashboard(tk.Tk):
 
         ttk.Button(top, text="Run Bot", command=self.start_run_all).pack(side="left", padx=(0, 8))
         ttk.Button(top, text="Stop Run", command=self.stop_run).pack(side="left", padx=(0, 8))
+        self.referral_toggle_button = ttk.Button(top, text="Start Referrals", command=self.toggle_referrals)
+        self.referral_toggle_button.pack(side="left", padx=(0, 8))
         ttk.Button(top, text="Refresh Reports", command=self.refresh_reports_and_logs).pack(side="left", padx=(0, 8))
 
         ttk.Label(top, text="Mode:").pack(side="left", padx=(16, 4))
@@ -162,6 +167,7 @@ class AutoApplyDashboard(tk.Tk):
 
         ttk.Label(top, text="Last Run:").pack(side="left", padx=(16, 4))
         ttk.Label(top, textvariable=self.last_run_var).pack(side="left")
+        ttk.Label(top, textvariable=self.referral_mode_var).pack(side="left", padx=(16, 4))
 
         summary = ttk.Frame(self, padding=(10, 0, 10, 10))
         summary.pack(fill="x")
@@ -332,6 +338,7 @@ class AutoApplyDashboard(tk.Tk):
 
         env = os.environ.copy()
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["AUTO_START_REFERRALS"] = "1" if self.referrals_for_next_run else "0"
 
         selected_mode = self.platform_mode_var.get().strip()
         selected_platform = self.platform_mode_map.get(selected_mode, None)
@@ -363,6 +370,7 @@ class AutoApplyDashboard(tk.Tk):
         self.status_var.set("Running")
         self.last_run_var.set("Running now")
         self._append_log_text(f"[dashboard] Started runAiBot.py with mode: {selected_mode}")
+        self._append_log_text(f"[dashboard] Referral mode for this run: {'ON' if self.referrals_for_next_run else 'OFF'}")
         self._append_log_text(f"[dashboard] {CREDIT_TEXT}")
 
         self.reader_thread = threading.Thread(target=self._read_process_output, daemon=True)
@@ -379,6 +387,19 @@ class AutoApplyDashboard(tk.Tk):
             self._append_log_text("[dashboard] Stop requested.")
         except Exception as e:
             messagebox.showerror("Stop Failed", f"Unable to stop process:\n{e}")
+
+    def toggle_referrals(self) -> None:
+        self.referrals_for_next_run = not self.referrals_for_next_run
+        if self.referrals_for_next_run:
+            self.referral_mode_var.set("Referrals: ON")
+            if self.referral_toggle_button:
+                self.referral_toggle_button.configure(text="Stop Referrals")
+            self._append_log_text("[dashboard] Referrals enabled for next run.")
+        else:
+            self.referral_mode_var.set("Referrals: OFF")
+            if self.referral_toggle_button:
+                self.referral_toggle_button.configure(text="Start Referrals")
+            self._append_log_text("[dashboard] Referrals disabled for next run.")
 
     def _read_process_output(self) -> None:
         if not self.process or not self.process.stdout:

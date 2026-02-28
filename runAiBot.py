@@ -3,6 +3,7 @@ import csv
 import re
 import time
 import pyautogui
+from collections import deque
 
 # Set CSV field size limit to prevent field size errors
 csv.field_size_limit(1000000)  # Set to 1MB instead of default 131KB
@@ -90,6 +91,9 @@ notice_period = str(notice_period)
 
 aiClient = None
 about_company_for_ai = None # TODO extract about company for AI
+runtime_referrals_enabled = False
+linkedin_recent_easy_apply_attempt_timestamps = deque()
+linkedin_last_easy_apply_attempt_at = 0.0
 
 #>
 
@@ -110,6 +114,87 @@ def get_window_handles_safe() -> list[str]:
         return list(driver.window_handles)
     except Exception:
         return []
+
+
+def resolve_runtime_referrals_enabled() -> bool:
+    env_value = os.getenv("AUTO_START_REFERRALS", "").strip().lower()
+    if env_value in {"1", "true", "yes", "on"}:
+        return True
+    if env_value in {"0", "false", "no", "off", ""}:
+        return False
+    print_lg(f"Invalid AUTO_START_REFERRALS value '{env_value}'. Defaulting referrals to OFF.")
+    return False
+
+
+def _normalize_delay_bounds(min_seconds: int, max_seconds: int) -> tuple[int, int]:
+    lower = max(0, int(min_seconds))
+    upper = max(0, int(max_seconds))
+    if lower > upper:
+        lower, upper = upper, lower
+    return lower, upper
+
+
+def _linkedin_prune_easy_apply_window(now_mono: float | None = None) -> None:
+    now = time.monotonic() if now_mono is None else now_mono
+    while linkedin_recent_easy_apply_attempt_timestamps and (now - linkedin_recent_easy_apply_attempt_timestamps[0]) > 1800:
+        linkedin_recent_easy_apply_attempt_timestamps.popleft()
+
+
+def enforce_linkedin_pacing_before_easy_apply() -> None:
+    if not enable_linkedin_human_delay:
+        return
+
+    now = time.monotonic()
+    _linkedin_prune_easy_apply_window(now)
+
+    if linkedin_max_easy_applies_per_30_min > 0:
+        while len(linkedin_recent_easy_apply_attempt_timestamps) >= linkedin_max_easy_applies_per_30_min:
+            oldest = linkedin_recent_easy_apply_attempt_timestamps[0]
+            remaining_window = max(0, int(1800 - (now - oldest)))
+            additional_jitter = randint(15, 45)
+            wait_seconds = remaining_window + additional_jitter
+            print_lg(
+                f"[linkedin safety] Reached {linkedin_max_easy_applies_per_30_min} Easy Applies in 30 minutes. "
+                f"Cooling down for {wait_seconds}s."
+            )
+            sleep(wait_seconds)
+            now = time.monotonic()
+            _linkedin_prune_easy_apply_window(now)
+
+    min_delay, max_delay = _normalize_delay_bounds(
+        linkedin_min_delay_between_applications_sec,
+        linkedin_max_delay_between_applications_sec,
+    )
+    if linkedin_last_easy_apply_attempt_at > 0 and max_delay > 0:
+        target_gap = randint(min_delay, max_delay)
+        elapsed = now - linkedin_last_easy_apply_attempt_at
+        remaining = target_gap - elapsed
+        if remaining > 0:
+            wait_seconds = max(1, int(round(remaining)))
+            print_lg(f"[linkedin safety] Waiting {wait_seconds}s before next Easy Apply attempt.")
+            sleep(wait_seconds)
+
+
+def mark_linkedin_easy_apply_attempt() -> None:
+    global linkedin_last_easy_apply_attempt_at
+    now = time.monotonic()
+    linkedin_last_easy_apply_attempt_at = now
+    linkedin_recent_easy_apply_attempt_timestamps.append(now)
+    _linkedin_prune_easy_apply_window(now)
+
+
+def register_linkedin_easy_apply_success(total_easy_applies: int) -> None:
+    if not enable_linkedin_human_delay:
+        return
+
+    if linkedin_long_break_every_n_applications > 0 and total_easy_applies > 0 and total_easy_applies % linkedin_long_break_every_n_applications == 0:
+        min_break, max_break = _normalize_delay_bounds(linkedin_long_break_min_sec, linkedin_long_break_max_sec)
+        if max_break > 0:
+            wait_seconds = randint(min_break, max_break)
+            print_lg(
+                f"[linkedin safety] Completed {total_easy_applies} Easy Applies. Taking a longer break for {wait_seconds}s."
+            )
+            sleep(wait_seconds)
 
 
 #< Login Functions
@@ -1062,8 +1147,18 @@ def apply_to_jobs(search_terms: list[str]) -> None:
 
                     uploaded = False
                     # Case 1: Easy Apply Button
-                    if try_xp(driver, ".//button[contains(@class,'jobs-apply-button') and contains(@class, 'artdeco-button--3') and contains(@aria-label, 'Easy')]"):
+                    easy_apply_button = try_xp(
+                        driver,
+                        ".//button[contains(@class,'jobs-apply-button') and contains(@class, 'artdeco-button--3') and contains(@aria-label, 'Easy')]",
+                        click=False,
+                    )
+                    if easy_apply_button:
                         try: 
+                            enforce_linkedin_pacing_before_easy_apply()
+                            if not click_with_fallback(driver, easy_apply_button, actions=actions, label="Easy Apply"):
+                                raise RuntimeError("Failed to click Easy Apply button.")
+                            buffer(click_gap)
+                            mark_linkedin_easy_apply_attempt()
                             try:
                                 errored = ""
                                 modal = find_by_class(driver, "jobs-easy-apply-modal")
@@ -1136,7 +1231,7 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                             return
                         if skip: continue
 
-                    if enable_linkedin_referrals and application_link == "Easy Applied" and date_applied != "Pending":
+                    if runtime_referrals_enabled and application_link == "Easy Applied" and date_applied != "Pending":
                         try:
                             connect_request = queue_referral_candidates_for_job(
                                 driver=driver,
@@ -1154,8 +1249,8 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                         except Exception as referral_queue_error:
                             connect_request = f"Referral queue failed: {referral_queue_error}"
                             print_lg(connect_request)
-                    elif not enable_linkedin_referrals:
-                        connect_request = "Referral automation disabled"
+                    elif not runtime_referrals_enabled:
+                        connect_request = "Referral pending manual start"
                     else:
                         connect_request = "Referral skipped: not Easy Apply success"
 
@@ -1164,7 +1259,9 @@ def apply_to_jobs(search_terms: list[str]) -> None:
 
                     print_lg(f'Successfully saved "{title} | {company}" job. Job ID: {job_id} info')
                     current_count += 1
-                    if application_link == "Easy Applied": easy_applied_count += 1
+                    if application_link == "Easy Applied":
+                        easy_applied_count += 1
+                        register_linkedin_easy_apply_success(easy_applied_count)
                     else:   external_jobs_count += 1
                     applied_jobs.add(job_id)
 
@@ -1279,10 +1376,27 @@ def main() -> None:
     total_runs = 1
     portal_threads: list = []
     try:
-        global linkedIn_tab, tabs_count, useNewResume, aiClient, options, driver, actions, wait
+        global linkedIn_tab, tabs_count, useNewResume, aiClient, options, driver, actions, wait, runtime_referrals_enabled
         alert_title = "Error Occurred. Closing Browser!"
         validate_config()
         print_lg(APP_CREDIT)
+        if enable_linkedin_human_delay:
+            print_lg(
+                "[linkedin safety] Human pacing is ON "
+                f"(gap {linkedin_min_delay_between_applications_sec}-{linkedin_max_delay_between_applications_sec}s, "
+                f"long break every {linkedin_long_break_every_n_applications} applies, "
+                f"cap {linkedin_max_easy_applies_per_30_min}/30min)."
+            )
+        else:
+            print_lg("[linkedin safety] Human pacing is OFF.")
+
+        runtime_referrals_enabled = bool(enable_linkedin_referrals and resolve_runtime_referrals_enabled())
+        if runtime_referrals_enabled:
+            print_lg("[referral] Manual start detected. Referral automation is ON for this run.")
+        elif enable_linkedin_referrals:
+            print_lg("[referral] Referral automation is OFF for this run (set AUTO_START_REFERRALS=1 to enable).")
+        else:
+            print_lg("[referral] Referral automation is disabled in config/settings.py.")
 
         selected_linkedin, selected_naukri, selected_internet = resolve_platform_selection()
         if not (selected_linkedin or selected_naukri or selected_internet):
@@ -1338,7 +1452,7 @@ def main() -> None:
             tabs_count = 0
             print_lg("LinkedIn flow disabled by selected platform option.")
 
-        if selected_linkedin and enable_linkedin_referrals:
+        if selected_linkedin and runtime_referrals_enabled:
             try:
                 followup_summary = process_referral_followups(
                     driver=driver,

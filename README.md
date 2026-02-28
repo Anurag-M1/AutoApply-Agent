@@ -8,6 +8,7 @@ Automates job search/apply workflows for LinkedIn, Naukri, and internet-discover
 
 - LinkedIn Easy Apply automation
 - LinkedIn experience handling: all experience answers are force-filled as `0` (no experience)
+- LinkedIn anti-rate-limit pacing: randomized delay, rolling 30-minute attempt cap, and periodic long breaks
 - Naukri parallel worker (discover + optional apply flow)
 - Internet worker: searches web results and attempts apply flows on discovered job pages
 - Internet auth automation: if login/signup is required, bot can try auth using configured email/phone/password
@@ -16,6 +17,7 @@ Automates job search/apply workflows for LinkedIn, Naukri, and internet-discover
   - Sends connection requests
   - Checks accepted connections
   - Sends formal referral follow-up after configured delay (default 2 days)
+  - Runs only when manually started (`Start Referrals` click in dashboard or env flag)
 - Platform selection: `Ask via popup`, `LinkedIn only`, `Naukri only`, `Internet only`, and combinations
 - Dashboard UI with:
   - Run / Stop controls
@@ -90,6 +92,14 @@ Edit before running:
   - `referral_followup_days = 2`
   - `referral_max_followup_checks_per_run = 20`
   - `referral_tracker_file = "all excels/linkedin_referral_tracker.csv"`
+  - LinkedIn safety pacing (recommended ON):
+    - `enable_linkedin_human_delay = True`
+    - `linkedin_min_delay_between_applications_sec = 25`
+    - `linkedin_max_delay_between_applications_sec = 55`
+    - `linkedin_long_break_every_n_applications = 12`
+    - `linkedin_long_break_min_sec = 120`
+    - `linkedin_long_break_max_sec = 240`
+    - `linkedin_max_easy_applies_per_30_min = 15`
 
 ## Run
 
@@ -103,8 +113,10 @@ python3 ui_dashboard.py
 In dashboard:
 
 1. Choose mode.
-2. Click `Run Bot`.
-3. Monitor:
+2. Keep referrals OFF for apply-only runs (default).
+3. Click `Start Referrals` only when you want referral actions in that run.
+4. Click `Run Bot`.
+5. Monitor:
    - Applied Report
    - Failed Report
    - Naukri Report
@@ -124,6 +136,15 @@ Optional platform override via env:
 ```bash
 AUTO_PLATFORM_CHOICE=internet python3 runAiBot.py
 ```
+
+Referral runtime control via env:
+
+```bash
+AUTO_START_REFERRALS=1 python3 runAiBot.py
+```
+
+Defaults:
+- `AUTO_START_REFERRALS` is OFF unless explicitly set to `1` (or enabled via dashboard click)
 
 Supported `AUTO_PLATFORM_CHOICE` values:
 - `linkedin`
@@ -187,6 +208,7 @@ Rows in `all excels/linkedin_referral_tracker.csv` include:
 
 ### Referral outreach not sending
 
+- Referrals run only when manually enabled for that run (`Start Referrals` in dashboard)
 - Keep LinkedIn session logged in and avoid closing message popups manually during run
 - Some profiles restrict invites/messages unless you are connected or have premium InMail
 - Follow-up sends only after `referral_followup_days` from acceptance
@@ -195,6 +217,15 @@ Rows in `all excels/linkedin_referral_tracker.csv` include:
 
 - Bot now forces all LinkedIn experience-related answers/inputs to `0`
 - If a site outside LinkedIn overrides input after submit, that is portal-side behavior and may need manual check
+
+### LinkedIn shows "applying too fast"
+
+- Keep `enable_linkedin_human_delay = True` in `config/settings.py`
+- Increase these values if warning still appears:
+  - `linkedin_min_delay_between_applications_sec`
+  - `linkedin_max_delay_between_applications_sec`
+  - `linkedin_long_break_every_n_applications` (lower value = more frequent breaks)
+  - `linkedin_max_easy_applies_per_30_min` (lower value = stricter cap)
 
 ### SSL cert error on macOS
 

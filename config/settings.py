@@ -23,3 +23,12 @@ referral_candidates_per_job = 3
 referral_followup_days = 2
 referral_max_followup_checks_per_run = 20
 referral_tracker_file = "all excels/linkedin_referral_tracker.csv"
+
+# LinkedIn safety pacing (helps avoid "applying too fast" restrictions)
+enable_linkedin_human_delay = True
+linkedin_min_delay_between_applications_sec = 25
+linkedin_max_delay_between_applications_sec = 55
+linkedin_long_break_every_n_applications = 12
+linkedin_long_break_min_sec = 120
+linkedin_long_break_max_sec = 240
+linkedin_max_easy_applies_per_30_min = 15

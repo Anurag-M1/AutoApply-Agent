@@ -215,6 +215,13 @@ def validate_settings() -> None | ValueError | TypeError:
     check_int(referral_followup_days, "referral_followup_days", 1)
     check_int(referral_max_followup_checks_per_run, "referral_max_followup_checks_per_run", 1)
     check_string(referral_tracker_file, "referral_tracker_file", min_length=1)
+    check_boolean(enable_linkedin_human_delay, "enable_linkedin_human_delay")
+    check_int(linkedin_min_delay_between_applications_sec, "linkedin_min_delay_between_applications_sec", 0)
+    check_int(linkedin_max_delay_between_applications_sec, "linkedin_max_delay_between_applications_sec", 0)
+    check_int(linkedin_long_break_every_n_applications, "linkedin_long_break_every_n_applications", 0)
+    check_int(linkedin_long_break_min_sec, "linkedin_long_break_min_sec", 0)
+    check_int(linkedin_long_break_max_sec, "linkedin_long_break_max_sec", 0)
+    check_int(linkedin_max_easy_applies_per_30_min, "linkedin_max_easy_applies_per_30_min", 0)
 
 
 
